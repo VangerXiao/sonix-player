@@ -139,8 +139,10 @@ static void do_reboot_compas(void) {
 	// /usr/data is this player's data directory, and under dual boot that is
 	// sonix/data on the card. CompasOS's boot hook looks for this flag there,
 	// clears it and the Sonix marker, and starts CompasOS instead.
-	int fd = open("/usr/data/boot_compas", O_CREAT | O_WRONLY, 0644);
+	int fd = open("/usr/data/boot_compas", O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	if (fd >= 0) {
+		const char marker[] = "compas\n";
+		(void) write(fd, marker, sizeof(marker) - 1);
 		close(fd);
 	}
 	do_reboot();
