@@ -57,7 +57,7 @@ typedef struct {
 
 static slide_t slide_off;
 static slide_t slide_reboot;
-static slide_t slide_compas;
+static slide_t slide_hibyos;
 
 bool powermenu_is_open(void) { return panel && !lv_obj_is_hidden(panel); }
 
@@ -130,18 +130,17 @@ static void do_reboot(void) {
 	execl("/bin/sh", "sh", "-c", "reboot", (char *)NULL);
 }
 
-// Dual boot: the CompasOS-side hook switches to Sonix only while
-// /sonix/boot exists on the card, and that marker is left in place so a plain
-// restart keeps Sonix. Leaving is therefore an explicit choice: drop the
-// marker, then take the same shutdown path as an ordinary restart.
-static void do_reboot_compas(void) {
-	printf("power: rebooting into CompasOS\n");
+// Dual boot: reboot back to the stock HiByOS. The multi-boot hook consumes
+// the non-empty /usr/data/boot_stock flag, sets boot_target.txt=stock and
+// starts the internal HiByOS rootfs; a plain restart otherwise keeps Sonix.
+static void do_reboot_hibyos(void) {
+	printf("power: rebooting into HiByOS\n");
 	// /usr/data is this player's data directory, and under dual boot that is
-	// sonix/data on the card. CompasOS's boot hook looks for this flag there,
-	// clears it and the Sonix marker, and starts CompasOS instead.
-	int fd = open("/usr/data/boot_compas", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	// sonix/data on the card. The multiboot hook pre-creates and binds this
+	// flag so the write reaches the card and survives the reboot.
+	int fd = open("/usr/data/boot_stock", O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	if (fd >= 0) {
-		const char marker[] = "compas\n";
+		const char marker[] = "stock\n";
 		(void) write(fd, marker, sizeof(marker) - 1);
 		close(fd);
 	}
@@ -305,7 +304,7 @@ void powermenu_init(gui_config_t *cfg) {
 	// them impossible to tell apart at a glance.
 	make_slide(pills, &slide_reboot, &icon_reboot, lv_color_make(0, 122, 255), "powermenu_slide_to_restart", do_reboot);
 	// Same icon, a different colour: this one leaves for the other OS.
-	make_slide(pills, &slide_compas, &icon_reboot, lv_color_make(52, 199, 89), "powermenu_slide_to_compas", do_reboot_compas);
+	make_slide(pills, &slide_hibyos, &icon_reboot, lv_color_make(52, 199, 89), "powermenu_slide_to_hibyos", do_reboot_hibyos);
 
 	// Cancel: a round button at the bottom centre that goes red under the
 	// finger, with its label floating underneath.

@@ -1,10 +1,10 @@
 # Running from CompasOS's SD card
 
 This branch is SonixOS with one addition: a third pill in the power menu that
-hands the device back to CompasOS. It is the other half of
+hands the device back to the stock HiByOS. It is the other half of
 [compas-sonix-multiboot](https://github.com/VangerXiao/compas-sonix-multiboot);
-CompasOS keeps the internal flash, SonixOS lives on the card, and either one can
-hand over to the other without pulling the card or touching the recovery
+HiByOS/CompasOS keep the internal flash, SonixOS lives on the card, and the
+hand-over returns to HiByOS without pulling the card or touching the recovery
 partitions.
 
 ## The two directions
@@ -12,25 +12,26 @@ partitions.
 | From | Action | What happens |
 |---|---|---|
 | CompasOS | Settings -> System -> "Reboot to HiByOS" | writes `boot_target.txt=stock`; the next boot returns to HiByOS |
-| SonixOS | power menu -> "Slide to reboot to CompasOS" | writes `/usr/data/boot_compas` (`compas\n`), reboots; the multi-boot hook consumes the non-empty flag, sets `boot_target.txt=compas`, and boots CompasOS |
+| SonixOS | power menu -> "Slide to reboot to HiByOS" | writes `/usr/data/boot_stock` (`stock\n`), reboots; the multi-boot hook consumes the non-empty flag, sets `boot_target.txt=stock`, and boots HiByOS |
 
 A plain restart inside SonixOS keeps SonixOS, so the choice to leave is
-explicit.  To enter SonixOS from CompasOS/HiByOS, pick it in the boot menu (or
-set `boot_target.txt=sonix`).
+explicit. To enter SonixOS from HiByOS/CompasOS, pick it in the boot menu (or
+set `boot_target.txt=sonix`). The old `/sonix/boot` marker is no longer used;
+`boot_compas` and `boot_stock` flags in `sonix/data` are the hand-over path.
 
 `/usr/data` is a socket-capable tmpfs filled with bind mounts of the entries in
-`sonix/data` on the card (exFAT cannot hold Unix sockets such as DLNA's).  The
+`sonix/data` on the card (exFAT cannot hold Unix sockets such as DLNA's). The
 hook pre-creates empty `boot_compas` and `boot_stock` files and binds them, so
 Sonix's non-empty write reaches the card; the hook only treats a **non-empty**
-flag as a request.  This also means the marker survives the tmpfs mount.
+flag as a request. This also means the marker survives the tmpfs mount.
 
 ## What the card needs
 
 ```
-/sonix/rootfs.squashfs    this image
-/sonix/data/              SonixOS's /usr/data (settings, database, covers)
-/sonix/boot               written by CompasOS
-/r1.upt                   recovery image for volume-up flashing
+.Firmware/sonix/rootfs.squashfs   this image
+.Firmware/sonix/data/             SonixOS's /usr/data (settings, database, covers)
+.Firmware/boot_target.txt         current boot choice (stock/compas/sonix/...)
+/r1.upt                           recovery image for volume-up flashing
 ```
 
 ## Building the image
@@ -39,7 +40,7 @@ flag as a request.  This also means the marker survives the tmpfs mount.
 make target                      # builds the Rockbox MIPS toolchain on first run
 cp sonix_player <rootfs>/usr/bin/sonix_player
 cp sonix_launch <rootfs>/usr/bin/sonix_launch
-mksquashfs <rootfs> rootfs.squashfs -comp lzo -b 131072 -noappend
+mksquashfs <rootfs> rootfs.squashfs -comp lzo -b 16384 -noappend
 ```
 
 ## Root filesystem changes that go with it
