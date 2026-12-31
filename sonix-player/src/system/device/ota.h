@@ -2,6 +2,7 @@
 #define OTA_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 // Firmware update over the network: the newest stable release on the
 // project's GitHub page that carries this model's .upt, downloaded to the card
@@ -83,5 +84,12 @@ bool ota_busy(void);
 
 // The version installed, as system-info.json gives it; "" when unknown.
 const char *ota_installed_version(void);
+
+// Multi-boot card-rootfs install. These replace .Firmware/sonix/rootfs.squashfs
+// (legacy sonix/rootfs.squashfs) and reboot directly; they never touch mtd5,
+// mtd1/mtd2 or the card-root r1.upt.
+bool ota_install_downloaded(char *error, size_t error_size);
+bool ota_find_local_rootfs(char *path, size_t path_size);
+bool ota_install_local_rootfs(const char *path, char *error, size_t error_size);
 
 #endif /* OTA_H */

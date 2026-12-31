@@ -1,25 +1,32 @@
 #include "ota.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/reboot.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "src/system/core/json.h"
 #include "src/system/core/sha256.h"
 #include "src/system/core/utils.h"
+#include "src/system/audio/audio.h"
+#include "src/system/device/clock.h"
 #include "src/system/device/firmware.h"
+#include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
 #include "src/system/device/system.h"
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
 
-#define DEFAULT_REPO "Jepl4r/sonix-player"
+#define DEFAULT_REPO "VangerXiao/sonix-player"
 
 // The API's own media type and version, as GitHub asks every client to send.
 #define API_HEADERS                                                                                                    \
@@ -197,8 +204,8 @@ static void trim_partial_utf8(char *s) {
 
 // The asset named "<stem>.upt" in release `rel`, -1 when there is none.
 static int find_asset(const json_doc_t *doc, int rel) {
-	char wanted[80];
-	snprintf(wanted, sizeof(wanted), "%s.upt", stem);
+	char wanted[96];
+	snprintf(wanted, sizeof(wanted), "sonix-%s-multiboot.squashfs", stem);
 
 	int assets = json_get(doc, rel, "assets");
 	int count = json_len(doc, assets);
@@ -235,9 +242,10 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		if (json_obj_bool(doc, rel, "draft", true) || json_obj_bool(doc, rel, "prerelease", true)) {
 			continue;
 		}
-		char tag[32];
+		char tag[48];
 		long version[VERSION_PARTS];
-		if (!json_obj_str(doc, rel, "tag_name", tag, sizeof(tag)) || !parse_version(tag, version)) {
+		if (!json_obj_str(doc, rel, "tag_name", tag, sizeof(tag)) || !strstr(tag, "-multiboot") ||
+		    !parse_version(tag, version)) {
 			continue;
 		}
 		if (version_cmp(version, best) <= 0) {
@@ -245,7 +253,7 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		}
 		int asset = find_asset(doc, rel);
 		if (asset < 0) {
-			printf("ota: %s has no %s.upt, skipped\n", tag, stem);
+			printf("ota: %s has no %s, skipped\n", tag, wanted);
 			continue;
 		}
 		memcpy(best, version, sizeof(best));
@@ -288,7 +296,7 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		snprintf(release.sha256, sizeof(release.sha256), "%s", digest + 7);
 	}
 
-	if (release.size <= 0 || strncmp(release.url, "https://", 8) != 0) {
+	if (release.size < (1L << 20) || release.size > (48L << 20) || strncmp(release.url, "https://", 8) != 0) {
 		return OTA_CHECK_FAILED;
 	}
 	release_valid = true;
@@ -309,7 +317,7 @@ static ota_result_t do_check(void) {
 
 	char url[256];
 	snprintf(url, sizeof(url), "https://api.github.com/repos/%s/releases?per_page=20", repo);
-	printf("ota: checking %s, installed '%s', file %s.upt\n", url, ota_installed_version(), stem);
+	printf("ota: checking %s, installed '%s', board %s\n", url, ota_installed_version(), stem);
 
 	char *body = NULL;
 	size_t body_len = 0;
@@ -367,30 +375,187 @@ bool ota_check_start(void) {
 // the download
 // ---------------------------------------------------------------------------
 
-// Removes every "<stem>.upt" on the card, whatever its case: on exFAT two
-// spellings can sit side by side, and the recovery kernel would take either.
-static void remove_old_files(const char *root) {
-	char wanted[80];
-	snprintf(wanted, sizeof(wanted), "%s.upt", stem);
-
-	DIR *dir = opendir(root);
-	if (!dir) {
-		return;
-	}
-	struct dirent *de;
-	while ((de = readdir(dir)) != NULL) {
-		if (strcasecmp(de->d_name, wanted) == 0) {
-			char path[600];
-			snprintf(path, sizeof(path), "%s/%s", root, de->d_name);
-			unlink(path);
+// The card rootfs this build is running from, or where it will be installed.
+static bool rootfs_target(char *out, size_t out_size, bool create) {
+	const char *root = storage_sd_root();
+	if (!root || !*root) return false;
+	static const char *const rels[] = {
+		".Firmware/sonix/rootfs.squashfs",
+		"sonix/rootfs.squashfs",
+	};
+	for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+		char path[640];
+		int n = snprintf(path, sizeof(path), "%s/%s", root, rels[i]);
+		if (n > 0 && (size_t) n < sizeof(path) && access(path, F_OK) == 0) {
+			if ((size_t) n >= out_size) return false;
+			snprintf(out, out_size, "%s", path);
+			return true;
 		}
 	}
-	closedir(dir);
+	if (!create) return false;
+	char fw[600], dir[600];
+	snprintf(fw, sizeof(fw), "%s/.Firmware", root);
+	mkdir(fw, 0755);
+	snprintf(dir, sizeof(dir), "%s/.Firmware/sonix", root);
+	mkdir(dir, 0755);
+	int n = snprintf(out, out_size, "%s/%s", root, rels[0]);
+	return n > 0 && (size_t) n < out_size;
+}
+
+static bool rootfs_source_path(char *out, size_t out_size, bool local) {
+	const char *root = storage_sd_root();
+	if (!root || !*root) return false;
+	int n = snprintf(out, out_size, "%s/.Firmware/sonix/%s", root,
+	                 local ? "rootfs-local.squashfs" : "rootfs-update.squashfs");
+	return n > 0 && (size_t) n < out_size;
+}
+
+static bool hash_file_sha256(const char *path, char out[SHA256_HEX_LEN]) {
+	FILE *f = fopen(path, "rb");
+	if (!f) return false;
+	sha256_ctx ctx;
+	sha256_init(&ctx);
+	unsigned char buf[64 * 1024];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof(buf), f)) > 0) sha256_update(&ctx, buf, n);
+	bool ok = !ferror(f);
+	fclose(f);
+	if (ok) sha256_final_hex(&ctx, out);
+	return ok;
+}
+
+static bool squashfs_magic(const char *path, long expected_size, char *error, size_t error_size) {
+	struct stat st;
+	if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+		snprintf(error, error_size, "The update file is missing or unreadable.");
+		return false;
+	}
+	if (st.st_size < (1L << 20) || st.st_size > (48L << 20) ||
+	    (expected_size > 0 && st.st_size != expected_size)) {
+		snprintf(error, error_size, "The update file has an unexpected size.");
+		return false;
+	}
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	unsigned char magic[4] = {0};
+	ssize_t got = fd >= 0 ? read(fd, magic, sizeof(magic)) : -1;
+	if (fd >= 0) close(fd);
+	if (got != 4 || memcmp(magic, "hsqs", 4) != 0) {
+		snprintf(error, error_size, "The file is not a squashfs system image.");
+		return false;
+	}
+	return true;
+}
+
+static bool copy_file(const char *from, const char *to, char *error, size_t error_size) {
+	int in = open(from, O_RDONLY | O_CLOEXEC);
+	if (in < 0) {
+		snprintf(error, error_size, "Cannot open the system image.");
+		return false;
+	}
+	int out = open(to, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (out < 0) {
+		close(in);
+		snprintf(error, error_size, "Cannot write the new system image on the card.");
+		return false;
+	}
+	char buf[64 * 1024];
+	bool ok = true;
+	for (;;) {
+		ssize_t n = read(in, buf, sizeof(buf));
+		if (n == 0) break;
+		if (n < 0) {
+			if (errno == EINTR) continue;
+			ok = false;
+			break;
+		}
+		ssize_t done = 0;
+		while (done < n) {
+			ssize_t w = write(out, buf + done, (size_t) (n - done));
+			if (w <= 0) {
+				if (w < 0 && errno == EINTR) continue;
+				ok = false;
+				break;
+			}
+			done += w;
+		}
+		if (!ok) break;
+	}
+	if (ok && fsync(out) != 0) ok = false;
+	if (close(out) != 0) ok = false;
+	close(in);
+	if (!ok) {
+		unlink(to);
+		snprintf(error, error_size, "Could not write the new system image.");
+	}
+	return ok;
+}
+
+static bool install_rootfs_file(const char *source, const char *expected_sha, long expected_size,
+                                char *error, size_t error_size) {
+	char target[640];
+	if (!rootfs_target(target, sizeof(target), true)) {
+		snprintf(error, error_size, "Cannot find the card Sonix rootfs directory.");
+		return false;
+	}
+	if (!squashfs_magic(source, expected_size, error, error_size)) return false;
+	if (expected_sha && expected_sha[0]) {
+		char hex[SHA256_HEX_LEN];
+		if (!hash_file_sha256(source, hex)) {
+			snprintf(error, error_size, "Cannot read the downloaded system image.");
+			return false;
+		}
+		if (strcasecmp(hex, expected_sha) != 0) {
+			snprintf(error, error_size, "The system image failed SHA-256 verification.");
+			return false;
+		}
+	}
+	char temp[700], previous[700], dir[640];
+	snprintf(temp, sizeof(temp), "%s.new", target);
+	snprintf(previous, sizeof(previous), "%s.previous", target);
+	snprintf(dir, sizeof(dir), "%s", target);
+	char *slash = strrchr(dir, '/');
+	if (slash) *slash = '\0';
+	if (!copy_file(source, temp, error, error_size)) return false;
+	bool had_old = access(target, F_OK) == 0;
+	if (had_old) {
+		unlink(previous);
+		if (rename(target, previous) != 0) {
+			unlink(temp);
+			snprintf(error, error_size, "Could not back up the current system image.");
+			return false;
+		}
+	}
+	if (rename(temp, target) != 0) {
+		unlink(temp);
+		if (had_old) (void) rename(previous, target);
+		snprintf(error, error_size, "Could not replace the system image on the card.");
+		return false;
+	}
+	int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dfd >= 0) {
+		(void) fsync(dfd);
+		close(dfd);
+	}
+	sync();
+	return true;
+}
+
+static void reboot_after_rootfs(void) {
+#ifndef HOST_BUILD
+	power_screen_off();
+	audio_stop();
+	clock_shutdown();
+	sync();
+	int rc = system("reboot");
+	(void) rc;
+	sleep(6);
+	reboot(RB_AUTOBOOT);
+#endif
 }
 
 static ota_result_t do_download(void) {
 	const char *root = storage_sd_root();
-	if (!root || !*root) {
+	if (!root || !*root || !storage_sd_ready()) {
 		return OTA_NO_CARD;
 	}
 
@@ -403,8 +568,14 @@ static ota_result_t do_download(void) {
 		}
 	}
 
-	char final_path[600], part_path[620];
-	snprintf(final_path, sizeof(final_path), "%s/%s.upt", root, stem);
+	char fw_dir[600], final_path[640], part_path[660];
+	snprintf(fw_dir, sizeof(fw_dir), "%s/.Firmware", root);
+	mkdir(fw_dir, 0755);
+	snprintf(fw_dir, sizeof(fw_dir), "%s/.Firmware/sonix", root);
+	mkdir(fw_dir, 0755);
+	if (!rootfs_source_path(final_path, sizeof(final_path), false)) {
+		return OTA_DOWNLOAD_FAILED;
+	}
 	snprintf(part_path, sizeof(part_path), "%s.part", final_path);
 
 	FILE *f = fopen(part_path, "wb");
@@ -489,7 +660,6 @@ static ota_result_t do_download(void) {
 		return r;
 	}
 
-	remove_old_files(root);
 	if (rename(part_path, final_path) != 0) {
 		printf("ota: cannot rename %s\n", part_path);
 		unlink(part_path);
@@ -498,6 +668,57 @@ static ota_result_t do_download(void) {
 	sync();
 	printf("ota: %s ready (%ld bytes%s)\n", final_path, done, release.sha256[0] ? ", sha256 matches" : "");
 	return OTA_OK;
+}
+
+bool ota_install_downloaded(char *error, size_t error_size) {
+	char source[640];
+	if (!rootfs_source_path(source, sizeof(source), false)) {
+		if (error && error_size) snprintf(error, error_size, "No downloaded system image found.");
+		return false;
+	}
+	if (!install_rootfs_file(source, release.sha256, release.size, error, error_size)) return false;
+	reboot_after_rootfs();
+	return true;
+}
+
+bool ota_find_local_rootfs(char *path, size_t path_size) {
+	const char *root = storage_sd_root();
+	if (!root || !*root || !storage_sd_ready() || !path || path_size == 0) return false;
+	const char *stem_local = firmware_update_stem();
+	if (!stem_local || !*stem_local) return false;
+	char exact[96], prefix[64];
+	snprintf(exact, sizeof(exact), "sonix-%s-multiboot.squashfs", stem_local);
+	snprintf(prefix, sizeof(prefix), "sonix-%s-", stem_local);
+	DIR *dir = opendir(root);
+	if (!dir) return false;
+	bool found = false;
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		size_t len = strlen(de->d_name);
+		if (len < 9 || strcasecmp(de->d_name + len - 9, ".squashfs") != 0) continue;
+		bool exact_match = strcasecmp(de->d_name, exact) == 0;
+		if (!exact_match && strncasecmp(de->d_name, prefix, strlen(prefix)) != 0) continue;
+		char candidate[640];
+		int n = snprintf(candidate, sizeof(candidate), "%s/%s", root, de->d_name);
+		if (n <= 0 || (size_t) n >= sizeof(candidate) || (size_t) n >= path_size) continue;
+		struct stat st;
+		if (stat(candidate, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+		snprintf(path, path_size, "%s", candidate);
+		found = true;
+		if (exact_match) break;
+	}
+	closedir(dir);
+	return found;
+}
+
+bool ota_install_local_rootfs(const char *path, char *error, size_t error_size) {
+	if (!path || !path[0]) {
+		if (error && error_size) snprintf(error, error_size, "No system image selected.");
+		return false;
+	}
+	if (!install_rootfs_file(path, NULL, 0, error, error_size)) return false;
+	reboot_after_rootfs();
+	return true;
 }
 
 static void *download_thread(void *unused) {
