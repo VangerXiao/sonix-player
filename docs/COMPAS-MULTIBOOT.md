@@ -1,4 +1,4 @@
-# Running from CompasOS's SD card
+﻿# Running from CompasOS's SD card
 
 This branch is SonixOS with one addition: a third pill in the power menu that
 hands the device back to the stock HiByOS. It is the other half of
@@ -102,8 +102,8 @@ The multi-boot build no longer uses the old online firmware/player update paths:
   - From SD: a local `sonix-<stem>-*.squashfs` on the card root is installed as
     a system image; if none exists, the old `<stem>.upt` recovery path is still
     used as the offline escape hatch.
-- Releases: R1 `v1.3.4.1-multiboot` (commit `1a7e760`), R3II
-  `v1.3.0.1-multiboot` (commit `d0b05e2`). The earlier `v1.3.4-multiboot`
+- Releases: R1 `v1.3.4.1-multiboot` (commit `895799f`), R3II
+  `v1.3.0.1-multiboot` (commit `ac88b62`). The earlier `v1.3.4-multiboot`
   asset has no updater and is historical.
 - The R3II unrau baseline has no Compas hand-over power-menu slide; only the
   update path was added there. R1 keeps the third slide "reboot to HiByOS".
