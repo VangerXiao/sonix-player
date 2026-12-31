@@ -14,11 +14,13 @@
 #include <time.h>
 #include <ucontext.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include "src/gui/nowplaying/cover.h"
 #include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
@@ -74,6 +76,69 @@
 
 
 static volatile sig_atomic_t running = 1;
+
+// First boot of a modified Sonix build: one-button acknowledgement, keyed by
+// the installed OS_version so a new system image warns once, while the same
+// image does not nag on every boot. /usr/data survives card-rootfs updates.
+#ifdef HOST_BUILD
+#define MODIFIED_ACK_DIR "./.sonix"
+#define MODIFIED_ACK_PATH "./.sonix/modified_build_ack"
+#else
+#define MODIFIED_ACK_DIR "/usr/data"
+#define MODIFIED_ACK_PATH "/usr/data/.sonix_modified_ack"
+#endif
+
+static bool modified_build_acked(void) {
+	const char *version = sysinfo_os_version();
+	if (!version || !*version) return false;
+	FILE *f = fopen(MODIFIED_ACK_PATH, "rb");
+	if (!f) return false;
+	char line[128] = "";
+	bool got = fgets(line, sizeof(line), f) != NULL;
+	fclose(f);
+	if (!got) return false;
+	char *end = line + strlen(line);
+	while (end > line && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' ' || end[-1] == '\t')) *--end = '\0';
+	return strcmp(line, version) == 0;
+}
+
+static void modified_build_ack_write(void) {
+	const char *version = sysinfo_os_version();
+	if (!version || !*version) return;
+	mkdir(MODIFIED_ACK_DIR, 0755);
+	char temp[sizeof(MODIFIED_ACK_PATH) + 8];
+	snprintf(temp, sizeof(temp), "%s.tmp", MODIFIED_ACK_PATH);
+	FILE *f = fopen(temp, "wb");
+	bool ok = f && fprintf(f, "%s\n", version) > 0;
+	if (f) {
+		ok = fflush(f) == 0 && ok;
+		ok = fsync(fileno(f)) == 0 && ok;
+		ok = fclose(f) == 0 && ok;
+	}
+	if (!ok || rename(temp, MODIFIED_ACK_PATH) != 0) {
+		unlink(temp);
+	}
+}
+
+static void modified_notice_ack(void *user) {
+	(void)user;
+	modified_build_ack_write();
+}
+
+static void modified_notice_timer_cb(lv_timer_t *timer) {
+	lv_timer_delete(timer);
+	if (modified_build_acked()) return;
+	// Title/message/button are language keys; the action runs after the card
+	// closes, so only the explicit acknowledgement writes the marker.
+	confirm_ack("modified_build_title", "modified_build_notice", "modified_build_ack",
+	            modified_notice_ack, NULL);
+}
+
+static void modified_notice_schedule(void) {
+	if (modified_build_acked()) return;
+	lv_timer_t *timer = lv_timer_create(modified_notice_timer_cb, 900, NULL);
+	if (timer) lv_timer_set_repeat_count(timer, 1);
+}
 
 #ifdef HOST_BUILD
 // Screenshot trigger on the simulator. The device uses volume-up plus power,
@@ -2221,6 +2286,9 @@ int main(int argc, char **argv) {
 	sleeptimer_init();
 
 	gui_init(&gui_cfg);
+	// Modified-build warning: shown once per installed OS_version, after the
+	// first frame; only its "I understand" button can close it.
+	modified_notice_schedule();
 
 	// Following what is played, for the play counts and the scrobblers. Its
 	// own timer, so it runs whichever settings pages are built.

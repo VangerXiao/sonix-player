@@ -207,3 +207,13 @@ void confirm_notice(const char *title, const char *message) {
 		lv_obj_set_hidden(cancel_btn, true);
 	}
 }
+
+void confirm_ack(const char *title, const char *message, const char *ok_label,
+				 void (*on_ok)(void *user), void *user) {
+	confirm_show(title, message, ok_label, on_ok, user);
+	// The dim surround already swallows taps; removing cancel leaves the
+	// acknowledgement button as the only way out.
+	if (cancel_btn) {
+		lv_obj_set_hidden(cancel_btn, true);
+	}
+}
