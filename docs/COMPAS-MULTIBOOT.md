@@ -80,13 +80,33 @@ The multi-boot build no longer uses the old online firmware/player update paths:
   path remains as an offline/recovery escape hatch, with an explicit warning
   that it overwrites multi-boot (mtd1/mtd2). The new rootfs updater also accepts
   a local `.squashfs` on the card.
-- **Two Sonix lines**: R1 uses upstream 1.3.4 (`compas-multiboot`);
-  R3II 2025 uses `unrau/sonix-player` `pr/r3ii-2025-v2` (1.3.0.1) on a separate
-  branch and release asset. Do not rebase 1.3.4 onto 1.3.0.1.
-- `ota-repo` in `system-info.json` and `DEFAULT_REPO` in `ota.c` currently still
-  point upstream (`Tartarus6/sonix-player` for R1, `Jepl4r/sonix-player` for
-  unrau R3II); they must be changed to `VangerXiao/sonix-player` as part of the
-  updater implementation.
+- **Two Sonix lines**: R1 uses upstream 1.3.4 (`compas-multiboot`, installed
+  label `1.3.4.1_Mutiboot`); R3II 2025 uses `unrau/sonix-player` **tag
+  `1.3.0.1`** (branch `r3ii-2025-multiboot`, label `1.3.0.1_Mutiboot`) on a
+  separate branch and release asset. Do not rebase 1.3.4 onto 1.3.0.1; also do
+  not use `pr/r3ii-2025-v2` as the R3II base (its `eqpage.c` expects the 1.3.4
+  EQ API while its `eq.h` is 1.3.0 and does not build).
+- `ota-repo` in `system-info.json` and `DEFAULT_REPO` in `ota.c` now point to
+  `VangerXiao/sonix-player` on both lines.
 
-The update code changes are **planned, not implemented yet**; see the local
-`D:/r1fw/docs/16-当前状态与维护指南.md` for the authoritative status.
+### Implementation status (2026-12-31)
+
+- Implemented in `ota.c` / `ota.h` / `fwupdate.c` on both `compas-multiboot`
+  and `r3ii-2025-multiboot`:
+  - online check selects `sonix-<stem>-multiboot.squashfs` (R1: `sonix-r1-...`;
+    R3II: `sonix-r3ii_2025-...`) from `v*-multiboot` releases;
+  - download verifies SHA-256 (GitHub asset digest) and writes
+    `.Firmware/sonix/rootfs-update.squashfs`; install verifies squashfs magic
+    and atomically replaces `rootfs.squashfs` (keeping `.previous`), then
+    reboots directly;
+  - From SD: a local `sonix-<stem>-*.squashfs` on the card root is installed as
+    a system image; if none exists, the old `<stem>.upt` recovery path is still
+    used as the offline escape hatch.
+- Releases: R1 `v1.3.4.1-multiboot` (commit `90a933b`), R3II
+  `v1.3.0.1-multiboot` (commit `e465698`). The earlier `v1.3.4-multiboot`
+  asset has no updater and is historical.
+- The R3II unrau baseline has no Compas hand-over power-menu slide; only the
+  update path was added there. R1 keeps the third slide "reboot to HiByOS".
+
+See `D:/r1fw/docs/16-当前状态与维护指南.md` for the authoritative status and
+`D:/r1fw/docs/02-构建与发布.md` for build commands.
