@@ -6,6 +6,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
@@ -639,6 +640,11 @@ static void online_clicked(void) {
 	start_polling();
 }
 
+static void upt_confirm_ok(void *user) {
+	(void) user;
+	firmware_update_start();
+}
+
 // The card goes first, then the file is looked for: on success the screen
 // fades out, and a card left over it would be the last thing drawn.
 static void sd_run(void *unused) {
@@ -659,7 +665,10 @@ static void sd_run(void *unused) {
 		return;
 	}
 	printf("firmware: full firmware update file %s\n", path);
-	firmware_update_start();
+	/* Manual full-firmware UPT path: recovery writes mtd1/mtd2 and replaces
+	 * the multi-boot hook. Keep it as an explicit, warned escape hatch. */
+	confirm_show(tr("system_update_firmware"), tr("system_update_confirm"), tr("system_update"),
+	             upt_confirm_ok, NULL);
 }
 
 static void sd_clicked(void) {
