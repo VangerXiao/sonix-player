@@ -248,7 +248,7 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		    !parse_version(tag, version)) {
 			continue;
 		}
-		if (version_cmp(version, best) <= 0) {
+		if (version_cmp(version, best) < 0) {
 			continue;
 		}
 		int asset = find_asset(doc, rel);
