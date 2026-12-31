@@ -1,4 +1,4 @@
-#include "ota.h"
+﻿#include "ota.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -253,7 +253,7 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 		}
 		int asset = find_asset(doc, rel);
 		if (asset < 0) {
-			printf("ota: %s has no %s, skipped\n", tag, wanted);
+			printf("ota: %s has no rootfs asset for %s, skipped\n", tag, stem);
 			continue;
 		}
 		memcpy(best, version, sizeof(best));
@@ -555,7 +555,7 @@ static void reboot_after_rootfs(void) {
 
 static ota_result_t do_download(void) {
 	const char *root = storage_sd_root();
-	if (!root || !*root || !storage_sd_ready()) {
+	if (!root || !*root) {
 		return OTA_NO_CARD;
 	}
 
@@ -683,7 +683,7 @@ bool ota_install_downloaded(char *error, size_t error_size) {
 
 bool ota_find_local_rootfs(char *path, size_t path_size) {
 	const char *root = storage_sd_root();
-	if (!root || !*root || !storage_sd_ready() || !path || path_size == 0) return false;
+	if (!root || !*root || !path || path_size == 0) return false;
 	const char *stem_local = firmware_update_stem();
 	if (!stem_local || !*stem_local) return false;
 	char exact[96], prefix[64];
