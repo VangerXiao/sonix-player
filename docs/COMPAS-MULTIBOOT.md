@@ -60,3 +60,33 @@ directory and lose its own settings on every boot.
 
 The language entry for the new pill is in
 `sonix-packer/assets/R1/usr/resource/sonix/language/*.ini`.
+
+
+## Update policy (2026-12-31)
+
+The multi-boot build no longer uses the old online firmware/player update paths:
+
+- **Online full-firmware OTA is disabled** (both Compas and Sonix); it would write
+  the OTA flag to mtd5 and flash mtd1/mtd2 through HiBy recovery, destroying the
+  multi-boot hook and boot menu.
+- **Old player-only updates are disabled** in Compas; the card rootfs already
+  contains the player.
+- **Card-rootfs updater**: checks the fork Releases
+  (`VangerXiao/sonix-player` for Sonix, `VangerXiao/compas-player` for Compas),
+  selects the asset for the board and line, verifies SHA-256 + squashfs magic,
+  atomically replaces `.Firmware/<system>/rootfs.squashfs` (keeping a backup) and
+  reboots. It never touches mtd or deletes the card-root `r1.upt`.
+- **"Install from TF card" is kept**: the existing manual UPT install/recovery
+  path remains as an offline/recovery escape hatch, with an explicit warning
+  that it overwrites multi-boot (mtd1/mtd2). The new rootfs updater also accepts
+  a local `.squashfs` on the card.
+- **Two Sonix lines**: R1 uses upstream 1.3.4 (`compas-multiboot`);
+  R3II 2025 uses `unrau/sonix-player` `pr/r3ii-2025-v2` (1.3.0.1) on a separate
+  branch and release asset. Do not rebase 1.3.4 onto 1.3.0.1.
+- `ota-repo` in `system-info.json` and `DEFAULT_REPO` in `ota.c` currently still
+  point upstream (`Tartarus6/sonix-player` for R1, `Jepl4r/sonix-player` for
+  unrau R3II); they must be changed to `VangerXiao/sonix-player` as part of the
+  updater implementation.
+
+The update code changes are **planned, not implemented yet**; see the local
+`D:/r1fw/docs/16-当前状态与维护指南.md` for the authoritative status.
