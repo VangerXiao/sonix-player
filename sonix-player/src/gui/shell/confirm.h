@@ -22,6 +22,12 @@ void confirm_show(const char *title, const char *message, const char *ok_label, 
 // Dismissing it does nothing beyond closing it.
 void confirm_notice(const char *title, const char *message);
 
+// One-button notice with a caller-chosen button label (e.g. "I understand").
+// Tapping the dim surround or pressing back cannot close it; only the button
+// runs on_ok and closes the card.
+void confirm_ack(const char *title, const char *message, const char *ok_label,
+                 void (*on_ok)(void *user), void *user);
+
 void confirm_close(void);
 
 #endif /* CONFIRM_H */
