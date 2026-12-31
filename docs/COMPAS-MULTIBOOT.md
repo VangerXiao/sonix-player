@@ -105,6 +105,7 @@ The multi-boot build no longer uses the old online firmware/player update paths:
 - Releases: R1 `v1.3.4.1-multiboot` (commit `895799f`), R3II
   `v1.3.0.1-multiboot` (commit `ac88b62`). The earlier `v1.3.4-multiboot`
   asset has no updater and is historical.
+- **Modified-build first-boot notice (2026-12-31)**: `confirm_ack()` + a 900 ms one-shot timer in `main.c` show a one-button notice on the first boot of each installed `OS_version`; only "I understand" / "我已知晓" closes it (`/usr/data/.sonix_modified_ack`). R3II line has the same notice. Boot text for the notice lives in the three `modified_build_*` keys in every language file.
 - The R3II unrau baseline has no Compas hand-over power-menu slide; only the
   update path was added there. R1 keeps the third slide "reboot to HiByOS".
 
