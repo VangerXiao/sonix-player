@@ -1,7 +1,7 @@
 {
     "device-name": "HiBy R1",
     "dac-info": "Cirrus Logic CS43131",
-    "OS_version": "1.3.4_Mutiboot",
+    "OS_version": "1.3.4.1_Mutiboot",
     "build_version": "091220261624",
-    "ota-repo": "Tartarus6/sonix-player"
+    "ota-repo": "VangerXiao/sonix-player"
 }

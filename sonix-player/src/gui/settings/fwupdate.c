@@ -543,7 +543,11 @@ static void show_release(void) {
 
 static void install_cb(lv_timer_t *timer) {
 	(void)timer;
-	firmware_update_start();
+	char error[160] = "";
+	if (!ota_install_downloaded(error, sizeof(error))) {
+		show_notice(error[0] ? error : tr("system_update_check_failed"));
+		return;
+	}
 	// Returns only on the host build.
 	close_card();
 }
@@ -639,12 +643,22 @@ static void online_clicked(void) {
 // fades out, and a card left over it would be the last thing drawn.
 static void sd_run(void *unused) {
 	(void)unused;
-	char path[512];
+	char path[640];
+	/* Prefer a local card-rootfs image; fall back to the manual UPT path
+	 * (which stays as the offline/recovery escape hatch). */
+	if (ota_find_local_rootfs(path, sizeof(path))) {
+		char error[160] = "";
+		printf("firmware: system image %s\n", path);
+		if (!ota_install_local_rootfs(path, error, sizeof(error))) {
+			gui_notify_popup("system_update_download_failed");
+		}
+		return;
+	}
 	if (!firmware_update_file_find(path, sizeof(path))) {
 		gui_notify_popup("system_update_file_missing");
 		return;
 	}
-	printf("firmware: update file %s\n", path);
+	printf("firmware: full firmware update file %s\n", path);
 	firmware_update_start();
 }
 
